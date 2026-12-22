@@ -1,0 +1,51 @@
+name: Validate Codex Marketplace
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    env:
+      GIT_DEFAULT_HASH: sha256
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate .agents/plugins/marketplace.json
+        run: |
+          jq empty .agents/plugins/marketplace.json
+          python3 - <<'PY'
+          import json, re, sys
+
+          with open(".agents/plugins/marketplace.json", encoding="utf-8") as f:
+              data = json.load(f)
+
+          errors = []
+          if not data.get("name"):
+              errors.append("Missing top-level 'name'")
+          plugins = data.get("plugins")
+          if not isinstance(plugins, list) or not plugins:
+              errors.append("'plugins' must be a non-empty array")
+          else:
+              for idx, plugin in enumerate(plugins):
+                  name = plugin.get("name", "")
+                  if not re.match(r"^[a-z0-9]+(-[a-z0-9]+)*$", name):
+                      errors.append(f"plugins[{idx}].name invalid kebab-case: {name!r}")
+                  src = plugin.get("source")
+                  if not isinstance(src, dict) or src.get("source") != "url":
+                      errors.append(f"plugins[{idx}].source must use source='url'")
+                      continue
+                  url = src.get("url", "")
+                  if not url.startswith("https://github.com/ai-agents-srp-hub/"):
+                      errors.append(f"plugins[{idx}].source.url must belong to ai-agents-srp-hub: {url!r}")
+                  policy = plugin.get("policy", {})
+                  if policy.get("installation") not in ("AVAILABLE", "INSTALLED_BY_DEFAULT", "NOT_AVAILABLE"):
+                      errors.append(f"plugins[{idx}].policy.installation invalid: {policy.get('installation')!r}")
+
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              sys.exit(1)
+          print(f"Validated {len(plugins)} Codex marketplace plugin(s).")
+          PY
